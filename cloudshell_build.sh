@@ -14,7 +14,8 @@ set -e
 REGION="cn-hangzhou"
 ACR_NAMESPACE="feishu-bot"
 ACR_REPO="feishu-bot-container"
-GITEE_REPO="https://gitee.com/hotkidddd/feishu-bot.git"
+GITEE_TOKEN="9af3ad02b698600cda25ea0ad4a040a0"
+GITEE_REPO="https://hotkidddd:${GITEE_TOKEN}@gitee.com/hotkidddd/feishu-bot.git"
 IMAGE_TAG="registry.${REGION}.aliyuncs.com/${ACR_NAMESPACE}/${ACR_REPO}:latest"
 
 RED='\033[0;31m'
