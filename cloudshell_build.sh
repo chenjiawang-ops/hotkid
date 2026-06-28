@@ -11,140 +11,155 @@
 # ============================================================
 set -e
 
-REGION="cn-hangzhou"
+# ─── ACR 个人版配置 ───
+ACR_REGISTRY="crpi-orqw81u1jm5ur8o0.cn-hangzhou.personal.cr.aliyuncs.com"
 ACR_NAMESPACE="feishu-bot"
 ACR_REPO="feishu-bot-container"
+ACR_USERNAME="dingtalk_ccazuv"
+ACR_PASSWORD="Aming0610."
+
+# ─── Gitee 配置 ───
 GITEE_TOKEN="9af3ad02b698600cda25ea0ad4a040a0"
 GITEE_REPO="https://hotkidddd:${GITEE_TOKEN}@gitee.com/hotkidddd/feishu-bot.git"
-IMAGE_TAG="registry.${REGION}.aliyuncs.com/${ACR_NAMESPACE}/${ACR_REPO}:latest"
+
+IMAGE_FULL="${ACR_REGISTRY}/${ACR_NAMESPACE}/${ACR_REPO}:latest"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
 NC='\033[0m'
 
-echo "========================================"
-echo "  🚀 飞书Bot 纯云端构建"
+echo ""
+echo -e "${CYAN}========================================"
+echo "  飞书Bot 纯云端 Docker 构建"
 echo "  运行环境: CloudShell"
-echo "  构建平台: linux/amd64"
-echo "========================================"
+echo "  目标: ACR 个人版"
+echo "========================================${NC}"
+echo ""
+echo -e "  Registry : ${ACR_REGISTRY}"
+echo -e "  命名空间  : ${ACR_NAMESPACE}"
+echo -e "  仓库      : ${ACR_REPO}"
 echo ""
 
 # ── Step 0: 环境检查 ──
-echo -e "${YELLOW}[0/6] 环境检查...${NC}"
+echo -e "${YELLOW}[0/5] 环境检查...${NC}"
 
-# 确保 Docker 可用
-if ! docker version &>/dev/null 2>&1; then
-    echo "启动 Docker 服务..."
-    sudo service docker start 2>/dev/null || true
-    sleep 2
-fi
-echo -e "${GREEN}  ✅ Docker $(docker version --format '{{.Client.Version}}' 2>/dev/null || echo 'OK')${NC}"
-
-# 确保 aliyun CLI 可用
-if command -v aliyun &>/dev/null; then
-    echo -e "${GREEN}  ✅ aliyun CLI 就绪${NC}"
-else
-    echo -e "${YELLOW}  ⚠️  aliyun CLI 未安装，跳过 ACR 仓库创建${NC}"
-fi
-echo ""
-
-# ── Step 1: 创建 ACR 命名空间 + 仓库 ──
-echo -e "${YELLOW}[1/6] 创建 ACR 命名空间 & 仓库...${NC}"
-if command -v aliyun &>/dev/null; then
-    # 创建命名空间
-    NS_OUTPUT=$(aliyun cr CreateNamespace --Namespace "${ACR_NAMESPACE}" 2>&1) || true
-    if echo "$NS_OUTPUT" | grep -q "success\|created\|already"; then
-        echo -e "${GREEN}  ✅ 命名空间: ${ACR_NAMESPACE}${NC}"
-    elif echo "$NS_OUTPUT" | grep -qi "USER_NOT"; then
-        echo -e "${RED}  ❌ ACR 个人版未激活！${NC}"
-        echo ""
-        echo "  👉 请先访问此链接激活 ACR 个人版（免费）："
-        echo "     https://cr.console.aliyun.com/cn-hangzhou/namespaces"
-        echo "  👉 激活后重新运行本脚本"
-        exit 1
-    else
-        echo -e "${YELLOW}  ℹ️  命名空间可能已存在: ${NS_OUTPUT:0:80}${NC}"
-    fi
+# 检查 Docker
+if command -v docker &>/dev/null; then
+    DOCKER_VERSION=$(docker --version 2>/dev/null || echo "unknown")
+    echo -e "${GREEN}  ✅ Docker 已安装: ${DOCKER_VERSION}${NC}"
     
-    # 创建仓库
-    REPO_OUTPUT=$(aliyun cr CreateRepo \
-        --RepoNamespace "${ACR_NAMESPACE}" \
-        --RepoName "${ACR_REPO}" \
-        --Summary "飞书电商评论图片处理机器人" \
-        --RepoType PRIVATE 2>&1) || true
-    if echo "$REPO_OUTPUT" | grep -q "success\|created\|already"; then
-        echo -e "${GREEN}  ✅ 镜像仓库: ${ACR_NAMESPACE}/${ACR_REPO}${NC}"
+    # 尝试启动 dockerd（如果未运行）
+    if ! docker info &>/dev/null 2>&1; then
+        echo -e "${YELLOW}  Docker daemon 未运行，尝试启动...${NC}"
+        if command -v sudo &>/dev/null; then
+            sudo dockerd &>/tmp/dockerd.log &
+        else
+            dockerd &>/tmp/dockerd.log &
+        fi
+        # 等待 Docker daemon 就绪
+        for i in $(seq 1 30); do
+            if docker info &>/dev/null 2>&1; then
+                echo -e "${GREEN}  ✅ Docker daemon 已启动${NC}"
+                break
+            fi
+            sleep 1
+        done
+        if ! docker info &>/dev/null 2>&1; then
+            echo -e "${RED}  ❌ Docker daemon 启动失败${NC}"
+            echo ""
+            echo "  CloudShell 可能不支持 Docker。"
+            echo "  请使用备用方案：GitHub Actions 云端构建。"
+            echo "  (联系 WorkBuddy 使用 GitHub Actions workflow)"
+            exit 1
+        fi
     else
-        echo -e "${YELLOW}  ℹ️  镜像仓库可能已存在${NC}"
+        echo -e "${GREEN}  ✅ Docker daemon 运行中${NC}"
     fi
-fi
-echo ""
-
-# ── Step 2: 克隆代码 ──
-echo -e "${YELLOW}[2/6] 克隆 Gitee 代码...${NC}"
-rm -rf /tmp/feishu-bot-build 2>/dev/null || true
-git clone --depth 1 "${GITEE_REPO}" /tmp/feishu-bot-build 2>&1 | tail -3
-COMMIT_MSG=$(git -C /tmp/feishu-bot-build log -1 --format='%h - %s')
-echo -e "${GREEN}  ✅ 代码就绪: ${COMMIT_MSG}${NC}"
-echo ""
-
-# ── Step 3: ACR 登录 ──
-echo -e "${YELLOW}[3/6] 登录 ACR...${NC}"
-# CloudShell 自动挂载临时 AK/SK，通过 aliyun CLI 获取
-AK_ID="${ALIBABA_CLOUD_ACCESS_KEY_ID:-LTAI5tAQcCDgh9JmBTmjKUej}"
-AK_SEC="${ALIBABA_CLOUD_ACCESS_KEY_SECRET:-UKYhXz23zmkaFqLGh55KKIHK7JFANS}"
-
-if docker login --username="${AK_ID}" --password="${AK_SEC}" "registry.${REGION}.aliyuncs.com" 2>&1 | tail -1; then
-    echo -e "${GREEN}  ✅ ACR 登录成功${NC}"
 else
-    echo -e "${RED}  ❌ ACR 登录失败${NC}"
+    echo -e "${RED}  ❌ Docker 未安装${NC}"
+    echo ""
+    echo "  CloudShell 不支持 Docker，请使用备用方案。"
     exit 1
 fi
 echo ""
 
-# ── Step 4: Docker 构建 ──
-echo -e "${YELLOW}[4/6] Docker 构建 (预计 3-5 分钟)...${NC}"
-echo "  📦 构建平台: linux/amd64"
+# ── Step 1: ACR 登录 ──
+echo -e "${YELLOW}[1/5] 登录 ACR 个人版...${NC}"
+echo "${ACR_PASSWORD}" | docker login \
+    --username="${ACR_USERNAME}" \
+    --password-stdin \
+    "${ACR_REGISTRY}" 2>&1 | tail -1
+if [ $? -ne 0 ]; then
+    echo -e "${RED}  ❌ ACR 登录失败${NC}"
+    exit 1
+fi
+echo -e "${GREEN}  ✅ ACR 登录成功${NC}"
+echo ""
+
+# ── Step 2: 克隆代码 ──
+echo -e "${YELLOW}[2/5] 克隆 Gitee 代码...${NC}"
+BUILD_DIR="/tmp/feishu-bot-build-$$"
+rm -rf "${BUILD_DIR}" 2>/dev/null || true
+git clone --depth 1 "${GITEE_REPO}" "${BUILD_DIR}" 2>&1 | tail -3
+COMMIT_MSG=$(git -C "${BUILD_DIR}" log -1 --format='%h - %s')
+echo -e "${GREEN}  ✅ 代码就绪: ${COMMIT_MSG}${NC}"
+echo ""
+
+# ── Step 3: Docker 构建 ──
+echo -e "${YELLOW}[3/5] Docker 构建 (预计 3-8 分钟)...${NC}"
 echo "  📦 基础镜像: python:3.9-slim"
 echo "  📦 Playwright + Chromium Headless Shell"
 echo ""
 
-cd /tmp/feishu-bot-build
+cd "${BUILD_DIR}"
 
 docker build \
     --platform linux/amd64 \
-    -t "${IMAGE_TAG}" \
+    -t "${IMAGE_FULL}" \
     --progress=plain \
     -f Dockerfile . 2>&1 | \
-    grep -E "^(#[0-9]|Stage|Step|Successfully|DONE|ERROR)" | head -20
+    grep -E "^(#[0-9]|Step|Successfully|DONE|ERROR|sha256:)" | head -30
+
+BUILD_EXIT=${PIPESTATUS[0]}
+if [ ${BUILD_EXIT} -ne 0 ]; then
+    echo ""
+    echo -e "${RED}  ❌ Docker 构建失败 (exit code: ${BUILD_EXIT})${NC}"
+    exit 1
+fi
 
 echo ""
 echo -e "${GREEN}  ✅ Docker 构建完成${NC}"
-
-# 显示镜像大小
-docker images "${IMAGE_TAG}" --format "  📊 镜像大小: {{.Size}}"
+docker images "${IMAGE_FULL}" --format "  📊 镜像大小: {{.Size}}"
 echo ""
 
-# ── Step 5: 推送到 ACR ──
-echo -e "${YELLOW}[5/6] 推送镜像到 ACR...${NC}"
-docker push "${IMAGE_TAG}" 2>&1 | tail -5
+# ── Step 4: 推送到 ACR ──
+echo -e "${YELLOW}[4/5] 推送镜像到 ACR...${NC}"
+docker push "${IMAGE_FULL}" 2>&1 | tail -5
+if [ ${PIPESTATUS[0]} -ne 0 ]; then
+    echo -e "${RED}  ❌ 推送失败${NC}"
+    exit 1
+fi
 echo -e "${GREEN}  ✅ 镜像已推送到 ACR${NC}"
 echo ""
 
-# ── Step 6: 清理 ──
-echo -e "${YELLOW}[6/6] 清理构建文件...${NC}"
-rm -rf /tmp/feishu-bot-build
+# ── Step 5: 清理 ──
+echo -e "${YELLOW}[5/5] 清理构建文件...${NC}"
+rm -rf "${BUILD_DIR}"
 echo -e "${GREEN}  ✅ 清理完成${NC}"
 echo ""
 
 # ── 完成 ──
-echo "========================================"
+echo -e "${CYAN}========================================"
 echo -e "  ${GREEN}🎉 纯云端构建完成！${NC}"
 echo ""
 echo "  镜像地址:"
-echo "    ${IMAGE_TAG}"
+echo "    ${IMAGE_FULL}"
 echo ""
-echo "  下一步 (回到 WorkBuddy 执行):"
-echo "    cd feishu_bot_v2 && s deploy"
-echo "========================================"
+echo "  下一步 (本地执行 s deploy):"
+echo "    cd feishu_bot_v2"
+echo "    source .env"
+echo "    s deploy -t s.yaml"
+echo -e "${CYAN}========================================${NC}"
+echo ""
