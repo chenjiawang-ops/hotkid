@@ -51,7 +51,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 # ============================================================
 # 阶段3: Playwright + Chromium Headless Shell
 # ============================================================
-RUN python -m playwright install --with-deps chromium \
+RUN python -m playwright install chromium \
     && rm -rf /root/.cache/ms-playwright
 
 # ============================================================
