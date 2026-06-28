@@ -836,9 +836,6 @@ class AIImageProcessor(ImageProcessor):
             rotated = False
             crop_region = None
 
-            # 标志位：宽松比例输出（不强制3:4）
-            relaxed_output = False
-            
             # ── 内容方向检测 ──
             # 判断当前图片内容是否已正确朝向，策略：
             #   1. 有人脸且人脸朝上 → 不旋转
@@ -865,13 +862,6 @@ class AIImageProcessor(ImageProcessor):
                 # 接近正方形且无明确朝向信号 → 保守保持原方向
                 _content_upright = True
                 print(f"  📐 接近正方形(边长差{abs(width-height)/max(width,height):.1%})，保守保持原方向")
-
-            # ── 近方形文字图片保护 ──
-            # 接近正方形的文字图片：强制3:4裁剪会切掉文字
-            # 改为宽松比例输出（保持原图比例，仅缩放）
-            if _has_text and _near_square and width > height:
-                relaxed_output = True
-                print(f"  🛡️ 近方形文字图片，切换为宽松比例模式（不强制3:4裁剪）")
 
             if width > height:
                 # ── 横图：strip-crop 还是旋转？──
@@ -916,42 +906,27 @@ class AIImageProcessor(ImageProcessor):
                             skip_reason = '内容已正确朝向'
                         print(f"  ✅ [{skip_reason}] 跳过旋转")
                         # 直接做全宽竖裁（与旋转后逻辑相同，但不旋转图片）
-                        if relaxed_output:
-                            # 宽松模式：居中裁剪为接近3:4，保留更多内容
-                            # 目标是保持原图比例，不强制切掉两侧
-                            if input_aspect > target_aspect * 1.3:
-                                # 明显横图 → 居中切到 ~1:1.2 比例
-                                relaxed_crop_w = int(height * 0.9)
-                                relaxed_crop_w = min(relaxed_crop_w, width)
-                                crop_left = (width - relaxed_crop_w) // 2
-                                crop_region = (crop_left, 0, relaxed_crop_w, height)
-                                print(f"  📐 宽松横裁: x={crop_left}~{crop_left+relaxed_crop_w} ({relaxed_crop_w}×{height})")
-                            else:
-                                # 接近正方形 → 保持全图，仅缩放
-                                crop_region = (0, 0, width, height)
-                                print(f"  📐 近方形文字图片，保持全图({width}×{height})仅缩放")
+                        crop_h = int(width / target_aspect)
+                        if crop_h > height:
+                            crop_h = height
+                            crop_w = int(crop_h * target_aspect)
                         else:
-                            crop_h = int(width / target_aspect)
-                            if crop_h > height:
-                                crop_h = height
-                                crop_w = int(crop_h * target_aspect)
-                            else:
-                                crop_w = width
-                            
-                            # 用SIFT锚点定位垂直位置
-                            sift_y = self._find_sift_anchor(gray, axis='y')
-                            subj_y = sift_y if sift_y is not None else height // 2
-                            
-                            anchor_v = 0.58
-                            crop_top = max(0, subj_y - int(crop_h * anchor_v))
-                            crop_bottom = crop_top + crop_h
-                            if crop_bottom > height:
-                                crop_bottom = height
-                                crop_top = height - crop_h
-                            
-                            crop_region = (0, crop_top, crop_w, crop_h)
-                            subject_in_crop_v = (subj_y - crop_top) / crop_h * 100
-                            print(f"  📐 不旋转直裁: y={crop_top}~{crop_bottom} ({crop_w}×{crop_h}) 主体V={subject_in_crop_v:.0f}%")
+                            crop_w = width
+                        
+                        # 用SIFT锚点定位垂直位置
+                        sift_y = self._find_sift_anchor(gray, axis='y')
+                        subj_y = sift_y if sift_y is not None else height // 2
+                        
+                        anchor_v = 0.58
+                        crop_top = max(0, subj_y - int(crop_h * anchor_v))
+                        crop_bottom = crop_top + crop_h
+                        if crop_bottom > height:
+                            crop_bottom = height
+                            crop_top = height - crop_h
+                        
+                        crop_region = (0, crop_top, crop_w, crop_h)
+                        subject_in_crop_v = (subj_y - crop_top) / crop_h * 100
+                        print(f"  📐 不旋转直裁: y={crop_top}~{crop_bottom} ({crop_w}×{crop_h}) 主体V={subject_in_crop_v:.0f}%")
                         # 设置标志，跳过下方的旋转代码
                         _skip_rotate = True
                     else:
@@ -1097,24 +1072,10 @@ class AIImageProcessor(ImageProcessor):
             cropped = img[crop_top:crop_top + crop_h, crop_left:crop_left + crop_w]
 
             # ── 缩放到目标尺寸 ──
-            if relaxed_output:
-                # 宽松比例：保持裁剪区的自然比例，不强制3:4
-                # 以较长边对齐目标尺寸
-                crop_aspect = crop_w / crop_h
-                k = round(target_size / 3)
-                if crop_aspect >= target_aspect:
-                    final_w = k * 3
-                    final_h = int(final_w / crop_aspect)
-                else:
-                    final_h = k * 4
-                    final_w = int(final_h * crop_aspect)
-                relaxed_ratio = final_w / final_h
-                print(f"  ✅ AI裁剪完成: {os.path.basename(output_path)} [宽松比例]"
-                      f" ({final_w}x{final_h}, ratio={relaxed_ratio:.2f})")
-            else:
-                k = round(target_size / 3)
-                final_w = k * 3
-                final_h = k * 4
+            # 强制 3:4 缩放
+            k = round(target_size / 3)
+            final_w = k * 3
+            final_h = k * 4
             resized = cv2.resize(
                 cropped,
                 (final_w, final_h),
@@ -1128,9 +1089,9 @@ class AIImageProcessor(ImageProcessor):
             # ── 保存 ──
             cv2.imwrite(output_path, resized, [cv2.IMWRITE_JPEG_QUALITY, 98])
 
-            tag = "🔄旋转→竖版" if rotated else ("宽松比例" if relaxed_output else "竖版")
+            tag = "🔄旋转→竖版" if rotated else "竖版"
             print(f"  ✅ AI裁剪完成: {os.path.basename(output_path)} [{tag}]"
-                  f" ({final_w}x{final_h}, {'ratio=' + str(round(final_w/final_h, 2)) if relaxed_output else '精确3:4'})")
+                  f" ({final_w}x{final_h}, 精确3:4)")
             return output_path
 
         except Exception as e:

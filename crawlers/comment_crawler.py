@@ -215,6 +215,7 @@ class RealTaobaoCrawler(SimulatedCrawler):
         browser = BrowserManager(headless=True, user_data_dir=user_data_dir)
         
         all_images = []
+        crawl_error = None
         try:
             page = browser.start()
             product_page = TaobaoProductPage(page)
@@ -307,12 +308,19 @@ class RealTaobaoCrawler(SimulatedCrawler):
                     print(f"     ⚠️ 下载失败: {e}")
             
         except Exception as e:
-            print(f"  💥 爬取异常: {e}")
             import traceback
-            traceback.print_exc()
+            crawl_error = f"爬取异常: {e}\n{traceback.format_exc()}"
+            print(f"  💥 {crawl_error}")
         finally:
-            browser.close()
-            print(f"  🧹 浏览器已关闭")
+            try:
+                browser.close()
+                print(f"  🧹 浏览器已关闭")
+            except:
+                pass
+        
+        # FC 环境：如果有异常，重新抛出以便上层捕获
+        if not all_images and crawl_error:
+            raise RuntimeError(crawl_error)
         
         print(f"  ✅ 淘宝爬取完成: {len(all_images)} 张图片")
         return all_images
