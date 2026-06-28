@@ -1,0 +1,54 @@
+# 环境变量（包含密钥）
+.env
+**/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# 备份文件
+*.bak
+*.orig
+
+# 输出目录
+output/
+outputs/
+*.jpg
+*.jpeg
+*.png
+*.webp
+!test_inputs/**/*.jpg
+
+# 浏览器数据
+.pdd_browser_data/
+playwright-data/
+storage_state.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# macOS
+.DS_Store
+
+# 临时文件
+*.tmp
+*.log
+
+# FC 部署产物
+fc_deploy/*.zip
+fc_deploy/processor/package/
+fc_deploy/webhook/package/
+
+# 测试输出
+tmp/
+temp/

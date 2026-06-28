@@ -1,0 +1,59 @@
+# Docker build 排除文件 — 飞书 Bot
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# 测试和调试文件
+test_*.py
+debug_*.py
+diag_*.py
+check_*.py
+manual_*.py
+quick_*.py
+send_fixed_qr.py
+
+# 开发文档
+*.md
+!Dockerfile
+TODO_PLAN.md
+PRODUCT_DELIVERY.md
+E2E_TEST_REPORT.md
+FC_DEPLOYMENT.md
+DEPLOY_GUIDE.md
+DEPLOY_CLOUD.md
+
+# 环境配置
+.env
+.env.example
+
+# Git
+.git/
+.gitignore
+
+# 部署脚本（不需要打进镜像）
+deploy-fc.sh
+cloudshell_build.sh
+upload_to_oss.py
+setup.sh
+start_bot.sh
+run.sh
+processor_daemon.py
+
+# 临时文件
+/tmp/
+*.swp
+*.swo
+.DS_Store
+
+# FC 部署旧文件（已有新容器方案）
+fc_deploy/webhook/
+fc_deploy/processor/
+
+# 其他
+start_bot.sh
+run.sh
