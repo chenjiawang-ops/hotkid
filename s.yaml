@@ -1,0 +1,97 @@
+# ============================================================
+# 飞书电商评论图片处理机器人 - FC Custom Container 部署配置
+# 使用 Serverless Devs (s) 工具一键部署
+#
+# 安装: npm install -g @serverless-devs/s
+# 配置: s config add --AccountID <ACCOUNT_ID> --AccessKeyID <AK> --AccessKeySecret <SK>
+# 部署: s deploy
+# ============================================================
+
+edition: 3.0.0
+name: feishu-bot
+access: default
+
+vars:
+  region: cn-hangzhou
+  service: feishu-bot-service
+  acrRegistry: >-
+    registry.cn-hangzhou.aliyuncs.com
+  acrNamespace: feishu-bot
+  acrRepo: feishu-bot-container
+
+resources:
+  # ============================================================
+  # FC 服务
+  # ============================================================
+  feishu-bot-service:
+    component: fc3
+    props:
+      region: ${vars.region}
+      description: 飞书电商评论图片处理机器人服务
+      role: >-
+        acs:ram::${env.ALIBABA_CLOUD_ACCOUNT_ID}:role/AliyunFCDefaultRole
+      logConfig:
+        enable: true
+        logstore: feishu-bot-logs
+        project: feishu-bot-log
+
+      # 函数配置
+      functionName: feishu-bot-container
+      description: FC Custom Container - 接收飞书Webhook + 爬取处理
+      runtime: custom-container
+      handler: not-used
+      timeout: 600              # 10分钟（爬虫需要较长时间）
+      memorySize: 1024          # 1GB
+      cpu: 1
+      diskSize: 512
+      instanceConcurrency: 5    # 单实例并发
+      instanceLifecycleConfig:
+        initializer:
+          timeout: 120
+          handler: not-used
+        preStop:
+          timeout: 30
+          handler: not-used
+
+      # 容器镜像配置
+      customContainerConfig:
+        image: >-
+          ${vars.acrRegistry}/${vars.acrNamespace}/${vars.acrRepo}:latest
+        command: '["python", "fc_app_container.py"]'
+        args: '[]'
+        accelerationType: Default
+        instanceID: ""
+
+      # HTTP 触发器
+      triggers:
+        - triggerName: http-trigger
+          triggerType: http
+          description: 飞书 Webhook 入口
+          qualifier: LATEST
+          triggerConfig:
+            methods:
+              - GET
+              - POST
+            authType: anonymous
+            disableURLInternet: false
+
+      # 环境变量
+      environmentVariables:
+        FEISHU_APP_ID: ${env.FEISHU_APP_ID}
+        FEISHU_APP_SECRET: ${env.FEISHU_APP_SECRET}
+        SESSION_TIMEOUT: "600"
+        FC_SERVER_PORT: "9000"
+        TZ: Asia/Shanghai
+        PYTHONUNBUFFERED: "1"
+
+  # ============================================================
+  # 日志服务
+  # ============================================================
+  feishu-bot-log:
+    component: sls
+    props:
+      region: ${vars.region}
+      project: feishu-bot-log
+      logstore: feishu-bot-logs
+      ttl: 30
+      shardCount: 2

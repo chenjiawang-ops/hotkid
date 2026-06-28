@@ -1,59 +1,72 @@
-# Docker build 排除文件 — 飞书 Bot
+# ============================================================
+# Docker 构建排除文件
+# ============================================================
 
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
 *.egg-info/
 dist/
 build/
 
-# 测试和调试文件
-test_*.py
-debug_*.py
-diag_*.py
-check_*.py
-manual_*.py
-quick_*.py
-send_fixed_qr.py
+# 虚拟环境
+venv/
+env/
+.env/
 
-# 开发文档
-*.md
-!Dockerfile
-TODO_PLAN.md
-PRODUCT_DELIVERY.md
-E2E_TEST_REPORT.md
-FC_DEPLOYMENT.md
-DEPLOY_GUIDE.md
-DEPLOY_CLOUD.md
-
-# 环境配置
+# 环境配置（通过 FC 环境变量注入）
 .env
-.env.example
+.env.local
+.env.production
+*.env.local
 
 # Git
 .git/
 .gitignore
+.gitattributes
 
-# 部署脚本（不需要打进镜像）
-deploy-fc.sh
-cloudshell_build.sh
-upload_to_oss.py
-setup.sh
-start_bot.sh
-run.sh
-processor_daemon.py
-
-# 临时文件
-/tmp/
+# IDE
+.idea/
+.vscode/
 *.swp
 *.swo
+*~
+
+# macOS
 .DS_Store
+.AppleDouble
 
-# FC 部署旧文件（已有新容器方案）
-fc_deploy/webhook/
-fc_deploy/processor/
+# 测试文件
+test_*.py
+tests/
+pytest_cache/
+.pytest_cache/
 
-# 其他
-start_bot.sh
+# 文档（不需要打包进镜像）
+*.md
+!requirements-docker.txt
+
+# 本地数据库 / 缓存
+*.db
+*.sqlite
+*.sqlite3
+
+# 临时文件
+*.log
+/tmp/
+
+# 部署脚本（不需要打包进镜像）
+deploy-fc.sh
+upload_to_oss.py
+cloudshell_build.sh
 run.sh
+
+# 本地 Playwright 浏览器（从零在容器安装）
+/playwright-browsers/
+/tmp/feishu_bot_playwright/
+/tmp/feishu_bot_playwright_pdd/
+
+# fc_deploy 子目录中的旧架构残留
+fc_deploy/__pycache__/
+fc_deploy/*.log

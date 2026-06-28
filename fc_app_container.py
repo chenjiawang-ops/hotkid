@@ -15,12 +15,7 @@
 - 监听 0.0.0.0:9000
 """
 
-import sys
 import os
-
-# 添加 fc_deploy 到路径（OSS 任务管理器）
-sys.path.insert(0, '/app/fc_deploy')
-
 import json
 import time
 import re

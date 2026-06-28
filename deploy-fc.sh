@@ -1,26 +1,29 @@
 #!/bin/bash
 # ============================================================
-# 飞书 Bot FC Container — 构建和部署脚本
+# 飞书机器人 FC 一键部署脚本
+# 
+# 用法:
+#   方式1 - 环境变量:
+#     export ALIBABA_CLOUD_ACCOUNT_ID="1504954669587033"
+#     export ALIBABA_CLOUD_ACCESS_KEY_ID="LTAI..."
+#     export ALIBABA_CLOUD_ACCESS_KEY_SECRET="..."
+#     export FEISHU_APP_ID="cli_aab41bffbd389bc0"
+#     export FEISHU_APP_SECRET="..."
+#     ./deploy-fc.sh
+#
+#   方式2 - 交互式:
+#     ./deploy-fc.sh --interactive
+#
+# 前置条件:
+#   - Docker 已安装并运行
+#   - 阿里云 ACR 已开通
+#   - fc_app_container.py 已就绪
 # ============================================================
-set -e
 
-# ============================================================
-# 配置（请根据实际情况修改）
-# ============================================================
-REGION="cn-hangzhou"
-ACR_NAMESPACE="feishu-bot"           # ACR 命名空间
-IMAGE_NAME="feishu-bot-processor"    # 镜像名称
-IMAGE_TAG="v1"
+set -euo pipefail
 
-# ACR 仓库地址格式: registry.cn-hangzhou.aliyuncs.com/<namespace>/<repo>
-ACR_REPO="registry.${REGION}.aliyuncs.com/${ACR_NAMESPACE}/${IMAGE_NAME}"
-
-# FC 服务配置
-FC_SERVICE_NAME="feishu-bot-service"
-FC_FUNCTION_NAME="processor-container"
-
-# 构建平台（FC 只支持 amd64）
-PLATFORM="linux/amd64"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 
 # ============================================================
 # 颜色输出
@@ -31,294 +34,290 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
-error() { echo -e "${RED}[ERROR]${NC} $1"; }
-step()  { echo -e "\n${BLUE}============================================================${NC}"; echo -e "${BLUE}  STEP: $1${NC}"; echo -e "${BLUE}============================================================${NC}"; }
+log_info()  { echo -e "${BLUE}[INFO]${NC}  $1"; }
+log_ok()    { echo -e "${GREEN}[OK]${NC}    $1"; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 
 # ============================================================
-# 使用说明
+# 配置变量
 # ============================================================
-usage() {
-    echo "用法: $0 <命令>"
-    echo ""
-    echo "=== 本地 Docker 模式（需要 Docker）==="
-    echo "  build        构建 Docker 镜像（本地）"
-    echo "  push         推送镜像到 ACR"
-    echo "  deploy       部署到 FC（通过 Serverless Devs）"
-    echo "  all          构建 + 推送 + 部署"
-    echo "  test-local   本地测试运行容器"
-    echo "  clean        清理本地构建缓存"
-    echo ""
-    echo "=== 完全云端模式（零本地 Docker）==="
-    echo "  cloud-upload   打包源码并上传到 OSS"
-    echo "  cloud-info     查看云端部署选项和详细步骤"
-    echo ""
-    echo "环境变量:"
-    echo "  ACR_USERNAME    ACR 用户名（推送时需要）"
-    echo "  ACR_PASSWORD    ACR 密码（推送时需要）"
-    echo "  FEISHU_APP_ID   飞书应用 ID（运行时需要）"
-    echo "  FEISHU_APP_SECRET 飞书应用密钥（运行时需要）"
-    echo "  OSS_BUCKET      OSS Bucket 名称（cloud-upload 需要）"
-    echo ""
-    echo "示例:"
-    echo "  $0 build"
-    echo "  ACR_USERNAME=xxx ACR_PASSWORD=xxx $0 push"
-    echo "  FEISHU_APP_ID=xxx FEISHU_APP_SECRET=xxx $0 test-local"
-    echo "  $0 cloud-upload          # 上传到 OSS，然后在 CloudShell 构建"
-}
+ACCOUNT_ID="${ALIBABA_CLOUD_ACCOUNT_ID:-}"
+ACCESS_KEY_ID="${ALIBABA_CLOUD_ACCESS_KEY_ID:-}"
+ACCESS_KEY_SECRET="${ALIBABA_CLOUD_ACCESS_KEY_SECRET:-}"
+
+REGION="${ALIBABA_CLOUD_REGION:-cn-hangzhou}"
+ACR_REGISTRY="registry.${REGION}.aliyuncs.com"
+ACR_NAMESPACE="${ACR_NAMESPACE:-feishu-bot}"
+ACR_REPO="${ACR_REPO:-feishu-bot-container}"
+IMAGE_TAG="${IMAGE_TAG:-latest}"
+IMAGE_FULL="${ACR_REGISTRY}/${ACR_NAMESPACE}/${ACR_REPO}:${IMAGE_TAG}"
+
+FC_SERVICE="${FC_SERVICE:-feishu-bot-service}"
+FC_FUNCTION="${FC_FUNCTION:-feishu-bot-container}"
+
+FEISHU_APP_ID="${FEISHU_APP_ID:-}"
+FEISHU_APP_SECRET="${FEISHU_APP_SECRET:-}"
 
 # ============================================================
-# 构建镜像
+# 参数解析
 # ============================================================
-build() {
-    step "构建 Docker 镜像 (platform=${PLATFORM})"
-    
-    docker build \
-        --platform "${PLATFORM}" \
-        --tag "${ACR_REPO}:${IMAGE_TAG}" \
-        --tag "${ACR_REPO}:latest" \
-        --build-arg BUILDKIT_INLINE_CACHE=1 \
-        .
-    
-    info "构建完成！镜像大小:"
-    docker images "${ACR_REPO}" --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}"
-}
+INTERACTIVE=false
+SKIP_BUILD=false
+SKIP_PUSH=false
+DRY_RUN=false
+
+for arg in "$@"; do
+    case $arg in
+        --interactive|-i) INTERACTIVE=true ;;
+        --skip-build)     SKIP_BUILD=true ;;
+        --skip-push)      SKIP_PUSH=true ;;
+        --dry-run)        DRY_RUN=true ;;
+        --help|-h)
+            echo "飞书机器人 FC 一键部署脚本"
+            echo ""
+            echo "用法: ./deploy-fc.sh [选项]"
+            echo ""
+            echo "选项:"
+            echo "  --interactive, -i  交互式输入配置"
+            echo "  --skip-build       跳过 Docker 构建"
+            echo "  --skip-push        跳过镜像推送"
+            echo "  --dry-run          仅验证配置，不实际执行"
+            echo "  --help, -h         显示帮助"
+            exit 0
+            ;;
+    esac
+done
 
 # ============================================================
-# 本地测试运行
+# 交互式输入
 # ============================================================
-test_local() {
-    step "本地测试运行容器"
-    
-    if [ -z "$FEISHU_APP_ID" ] || [ -z "$FEISHU_APP_SECRET" ]; then
-        warn "FEISHU_APP_ID 或 FEISHU_APP_SECRET 未设置"
-        warn "请设置环境变量后重试:"
-        warn "  FEISHU_APP_ID=xxx FEISHU_APP_SECRET=xxx $0 test-local"
-        exit 1
+interactive_input() {
+    echo ""
+    echo "=========================================="
+    echo "  飞书机器人 FC 部署 - 交互式配置"
+    echo "=========================================="
+    echo ""
+
+    if [ -z "$ACCOUNT_ID" ]; then
+        read -p "阿里云 Account ID: " ACCOUNT_ID
     fi
-    
-    docker run --rm -it \
-        --platform "${PLATFORM}" \
-        -p 9000:9000 \
-        -e FEISHU_APP_ID="${FEISHU_APP_ID}" \
-        -e FEISHU_APP_SECRET="${FEISHU_APP_SECRET}" \
-        "${ACR_REPO}:${IMAGE_TAG}"
-}
-
-# ============================================================
-# 推送镜像
-# ============================================================
-push() {
-    step "推送镜像到 ACR"
-    
-    if [ -z "$ACR_USERNAME" ] || [ -z "$ACR_PASSWORD" ]; then
-        error "ACR_USERNAME 或 ACR_PASSWORD 未设置"
+    if [ -z "$ACCESS_KEY_ID" ]; then
+        read -p "阿里云 AccessKey ID: " ACCESS_KEY_ID
+    fi
+    if [ -z "$ACCESS_KEY_SECRET" ]; then
+        read -s -p "阿里云 AccessKey Secret: " ACCESS_KEY_SECRET
         echo ""
-        echo "获取 ACR 凭证:"
-        echo "  1. 登录阿里云控制台 → 容器镜像服务 ACR"
-        echo "  2. 个人版 → 访问凭证 → 设置固定密码"
-        echo "  3. 用户名: 阿里云账号"
-        echo "  4. 密码: 设置的固定密码"
+    fi
+    if [ -z "$FEISHU_APP_ID" ]; then
+        read -p "飞书 APP ID: " FEISHU_APP_ID
+    fi
+    if [ -z "$FEISHU_APP_SECRET" ]; then
+        read -s -p "飞书 APP Secret: " FEISHU_APP_SECRET
+        echo ""
+    fi
+}
+
+# ============================================================
+# 验证前置条件
+# ============================================================
+check_prerequisites() {
+    log_info "检查前置条件..."
+
+    # 检查 Docker
+    if ! command -v docker &> /dev/null; then
+        log_error "Docker 未安装，请先安装 Docker"
         exit 1
     fi
-    
-    # 登录 ACR
-    echo "$ACR_PASSWORD" | docker login \
-        --username="${ACR_USERNAME}" \
+    log_ok "Docker: $(docker --version)"
+
+    # 检查必需文件
+    for f in Dockerfile fc_app_container.py feishu_api.py task_manager.py; do
+        if [ ! -f "$f" ]; then
+            log_error "缺少文件: $f"
+            exit 1
+        fi
+    done
+    log_ok "核心文件完整"
+
+    # 检查凭据
+    if [ -z "$ACCOUNT_ID" ]; then
+        log_error "缺少 ALIBABA_CLOUD_ACCOUNT_ID"
+        exit 1
+    fi
+    if [ -z "$ACCESS_KEY_ID" ] || [ -z "$ACCESS_KEY_SECRET" ]; then
+        log_error "缺少阿里云 AccessKey"
+        exit 1
+    fi
+    if [ -z "$FEISHU_APP_ID" ] || [ -z "$FEISHU_APP_SECRET" ]; then
+        log_warn "飞书凭据未设置，部署后需手动在 FC 控制台配置环境变量"
+    fi
+    log_ok "配置检查通过"
+}
+
+# ============================================================
+# 步骤1: 登录 ACR
+# ============================================================
+login_acr() {
+    log_info "步骤1/5: 登录 ACR ($ACR_REGISTRY)..."
+    echo "$ACCESS_KEY_SECRET" | docker login \
+        --username="$ACCESS_KEY_ID" \
         --password-stdin \
-        "registry.${REGION}.aliyuncs.com"
-    
-    # 推送
-    docker push "${ACR_REPO}:${IMAGE_TAG}"
-    docker push "${ACR_REPO}:latest"
-    
-    info "推送完成！"
-    info "镜像地址: ${ACR_REPO}:${IMAGE_TAG}"
+        "$ACR_REGISTRY" 2>/dev/null
+    log_ok "ACR 登录成功"
 }
 
 # ============================================================
-# 部署到 FC
+# 步骤2: 构建 Docker 镜像
 # ============================================================
-deploy() {
-    step "部署到 FC (Custom Container)"
-    
-    warn "此步骤需要 Serverless Devs (s) 工具"
-    warn "如果未安装，请运行: npm install -g @serverless-devs/s"
-    echo ""
-    
-    cat > /tmp/s.yaml << 'YAML_EOF'
-edition: 3.0.0
-name: feishu-bot-container
+build_image() {
+    if [ "$SKIP_BUILD" = true ]; then
+        log_info "步骤2/5: 跳过 Docker 构建"
+        return
+    fi
 
-access: default
+    log_info "步骤2/5: 构建 Docker 镜像..."
+    log_info "镜像标签: $IMAGE_FULL"
 
-vars:
-  region: "{{REGION}}"
+    docker build \
+        --platform linux/amd64 \
+        --tag "$IMAGE_FULL" \
+        --build-arg BUILDKIT_INLINE_CACHE=1 \
+        --file Dockerfile \
+        . 2>&1 | tail -5
 
-resources:
-  feishu-bot-processor:
-    component: fc3
-    props:
-      region: ${vars.region}
-      functionName: "{{FC_FUNCTION_NAME}}"
-      description: "飞书电商评论图片处理机器人"
-      runtime: custom-container
-      handler: index.handler
-      memorySize: 1024
-      timeout: 600
-      cpu: 1
-      diskSize: 512
-      instanceConcurrency: 5
-      customContainerConfig:
-        image: "{{ACR_REPO}}:{{IMAGE_TAG}}"
-        accelerationType: Default
-        port: 9000
-        command: ["python"]
-        args: ["fc_app_container.py"]
-      environmentVariables:
-        FEISHU_APP_ID: "${env.FEISHU_APP_ID}"
-        FEISHU_APP_SECRET: "${env.FEISHU_APP_SECRET}"
-      triggers:
-        - triggerName: http-trigger
-          triggerType: http
-          qualifier: LATEST
-          triggerConfig:
-            methods: ["GET", "POST"]
-            authType: anonymous
-            disableURLInternet: false
-YAML_EOF
-    
-    # 替换模板变量
-    sed -i '' "s|{{REGION}}|${REGION}|g" /tmp/s.yaml
-    sed -i '' "s|{{FC_FUNCTION_NAME}}|${FC_FUNCTION_NAME}|g" /tmp/s.yaml
-    sed -i '' "s|{{ACR_REPO}}|${ACR_REPO}|g" /tmp/s.yaml
-    sed -i '' "s|{{IMAGE_TAG}}|${IMAGE_TAG}|g" /tmp/s.yaml
-    
-    info "部署配置已生成: /tmp/s.yaml"
-    echo ""
-    echo "运行以下命令部署:"
-    echo "  s deploy -t /tmp/s.yaml"
-    echo ""
-    echo "或者在 FC 控制台手动配置:"
-    echo "  1. 创建/更新函数 → 选择「自定义容器」"
-    echo "  2. 镜像地址: ${ACR_REPO}:${IMAGE_TAG}"
-    echo "  3. 监听端口: 9000"
-    echo "  4. 启动命令: python fc_app_container.py"
-    echo "  5. 设置环境变量: FEISHU_APP_ID, FEISHU_APP_SECRET"
+    log_ok "Docker 镜像构建完成"
+
+    # 显示镜像大小
+    local size=$(docker images "$IMAGE_FULL" --format "{{.Size}}" | head -1)
+    log_info "镜像大小: $size"
 }
 
 # ============================================================
-# 清理
+# 步骤3: 推送镜像到 ACR
 # ============================================================
-clean() {
-    step "清理本地构建缓存"
-    docker rmi "${ACR_REPO}:${IMAGE_TAG}" 2>/dev/null || true
-    docker rmi "${ACR_REPO}:latest" 2>/dev/null || true
-    docker builder prune -f
-    info "清理完成"
+push_image() {
+    if [ "$SKIP_PUSH" = true ]; then
+        log_info "步骤3/5: 跳过镜像推送"
+        return
+    fi
+
+    log_info "步骤3/5: 推送镜像到 ACR..."
+    docker push "$IMAGE_FULL" 2>&1 | tail -3
+    log_ok "镜像推送完成"
 }
 
 # ============================================================
-# 完全云端模式：上传源码到 OSS
+# 步骤4: 部署到 FC
 # ============================================================
-cloud_upload() {
-    step "打包源码并上传到 OSS"
-    
-    info "运行 upload_to_oss.py ..."
-    python3 upload_to_oss.py
+deploy_to_fc() {
+    log_info "步骤4/5: 部署到函数计算..."
+
+    # 准备环境变量文件供 s deploy 使用
+    cat > /tmp/feishu_bot_deploy.env << EOF
+ALIBABA_CLOUD_ACCOUNT_ID=${ACCOUNT_ID}
+FEISHU_APP_ID=${FEISHU_APP_ID}
+FEISHU_APP_SECRET=${FEISHU_APP_SECRET}
+EOF
+
+    # 使用 Serverless Devs 部署
+    if command -v s &> /dev/null; then
+        log_info "使用 Serverless Devs (s) 部署..."
+        source /tmp/feishu_bot_deploy.env
+
+        # 配置 s 认证
+        s config add \
+            --AccountID "$ACCOUNT_ID" \
+            --AccessKeyID "$ACCESS_KEY_ID" \
+            --AccessKeySecret "$ACCESS_KEY_SECRET" \
+            -a default 2>/dev/null || true
+
+        # 部署
+        s deploy --use-local -y
+    else
+        log_warn "Serverless Devs (s) 未安装，跳过自动部署"
+        log_info "请手动在 FC 控制台部署，或安装 s 工具:"
+        log_info "  npm install -g @serverless-devs/s"
+        log_info "  s config add --AccountID $ACCOUNT_ID --AccessKeyID $ACCESS_KEY_ID --AccessKeySecret <SK>"
+        log_info "  s deploy"
+    fi
+
+    rm -f /tmp/feishu_bot_deploy.env
 }
 
 # ============================================================
-# 完全云端模式：显示部署选项
+# 步骤5: 验证部署
 # ============================================================
-cloud_info() {
-    cat << 'CLOUD_EOF'
+verify_deployment() {
+    log_info "步骤5/5: 验证部署..."
 
-╔══════════════════════════════════════════════════════════════╗
-║           完全云端部署（零本地 Docker）                         ║
-╚══════════════════════════════════════════════════════════════╝
-
-🎯 三种云端方案，按推荐度排序：
-
-┌─────────────────────────────────────────────────────────────┐
-│ 方案 A (⭐⭐⭐ 推荐)：GitHub + ACR 自动构建                    │
-├─────────────────────────────────────────────────────────────┤
-│ 本地需要：git（已安装）                                       │
-│ 需要创建：GitHub 免费私有仓库                                  │
-│ 云端自动：代码推送 → ACR 自动构建 → 生成镜像                   │
-│                                                             │
-│ 步骤：                                                       │
-│  1. 创建 GitHub 私有仓库 feishu-bot-fc                       │
-│  2. git push 代码到 GitHub                                  │
-│  3. ACR 绑定 GitHub → 自动构建                                │
-│  4. FC 使用镜像 → 完成！                                     │
-│                                                             │
-│ 详见: DEPLOY_CLOUD.md (方案 A)                               │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│ 方案 B (⭐⭐)：OSS + CloudShell 手动构建                       │
-├─────────────────────────────────────────────────────────────┤
-│ 本地需要：浏览器                                              │
-│ 云端工具：CloudShell（免费）                                   │
-│                                                             │
-│ 步骤：                                                       │
-│  1. 运行: $0 cloud-upload                                  │
-│  2. 打开阿里云控制台 → CloudShell                             │
-│  3. 复制粘贴 wget 命令下载源码                                │
-│  4. 运行: bash cloudshell_build.sh                          │
-│  5. FC 使用镜像 → 完成！                                     │
-│                                                             │
-│ 详见: DEPLOY_CLOUD.md (方案 B)                               │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│ 方案 C (⭐)：临时 ECS 构建                                     │
-├─────────────────────────────────────────────────────────────┤
-│ 本地需要：SSH 客户端                                          │
-│ 成本：~0.1 元/小时（按量付费 ECS）                             │
-│                                                             │
-│ 详见: DEPLOY_CLOUD.md (方案 C)                               │
-└─────────────────────────────────────────────────────────────┘
-
-💡 推荐方案 A，一次配置永久自动构建。
-
-CLOUD_EOF
+    # 获取函数 URL
+    if command -v s &> /dev/null && command -v jq &> /dev/null; then
+        local url=$(s info 2>/dev/null | grep -o '"url": *"[^"]*"' | head -1 | cut -d'"' -f4 || echo "")
+        if [ -n "$url" ]; then
+            log_ok "Webhook URL: ${url}/webhook/feishu"
+            echo ""
+            echo "=========================================="
+            echo "  下一步操作:"
+            echo "=========================================="
+            echo ""
+            echo "1. 在飞书开放平台配置 Webhook URL:"
+            echo "   ${url}/webhook/feishu"
+            echo ""
+            echo "2. 在飞书群中 @机器人 发送测试链接:"
+            echo "   https://e.tb.cn/h.RIv9ekWXRkPcmmz?tk=clh9gREYXui"
+            echo ""
+            echo "3. 验证：机器人应回复并发送处理后的图片"
+            echo "=========================================="
+        fi
+    else
+        log_info "请通过 FC 控制台获取 HTTP 触发器 URL，然后:"
+        log_info "1. 在飞书开放平台 -> 事件订阅 -> 请求网址填入:"
+        log_info "   https://<触发器URL>/webhook/feishu"
+        log_info "2. 订阅事件: im.message.receive_v1"
+        log_info "3. 权限: 获取群消息、发送消息、上传图片"
+        echo ""
+    fi
 }
 
 # ============================================================
 # 主流程
 # ============================================================
-case "${1:-}" in
-    build)
-        build
-        ;;
-    push)
-        push
-        ;;
-    deploy)
-        deploy
-        ;;
-    test-local)
-        build
-        test_local
-        ;;
-    all)
-        build
-        push
-        deploy
-        ;;
-    clean)
-        clean
-        ;;
-    cloud-upload)
-        cloud_upload
-        ;;
-    cloud-info)
-        cloud_info
-        ;;
-    *)
-        usage
-        ;;
-esac
+main() {
+    echo ""
+    echo "=========================================="
+    echo "  飞书机器人 FC Custom Container 部署"
+    echo "  镜像: $ACR_REGISTRY/$ACR_NAMESPACE/$ACR_REPO"
+    echo "=========================================="
+    echo ""
+
+    if [ "$INTERACTIVE" = true ]; then
+        interactive_input
+    fi
+
+    if [ "$DRY_RUN" = true ]; then
+        log_info "=== 预检模式 (DRY RUN) ==="
+        check_prerequisites
+        log_ok "所有检查通过，配置如下:"
+        echo "  Account ID:     ${ACCOUNT_ID:0:5}****"
+        echo "  AccessKey ID:   ${ACCESS_KEY_ID:0:5}****"
+        echo "  ACR Registry:   $ACR_REGISTRY"
+        echo "  ACR Repo:       $ACR_NAMESPACE/$ACR_REPO"
+        echo "  FC Service:     $FC_SERVICE"
+        echo "  FC Function:    $FC_FUNCTION"
+        echo "  Image:          $IMAGE_FULL"
+        exit 0
+    fi
+
+    check_prerequisites
+    login_acr
+    build_image
+    push_image
+    deploy_to_fc
+    verify_deployment
+
+    echo ""
+    log_ok "部署流程完成！"
+}
+
+main "$@"
