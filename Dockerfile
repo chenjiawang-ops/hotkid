@@ -1,6 +1,6 @@
 # ============================================================
 # 飞书电商评论图片处理机器人 — FC Custom Container
-# 基于 Python 3.9 + Playwright + Chromium Headless Shell
+# 基于 Python 3.9 + Playwright + Chromium
 #
 # 构建: docker build --platform linux/amd64 -t feishu-bot .
 # 运行: docker run -p 9000:9000 --env-file .env feishu-bot
@@ -51,7 +51,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 # ============================================================
 # 阶段3: Playwright + Chromium Headless Shell
 # ============================================================
-RUN python -m playwright install --with-deps chromium-headless-shell \
+RUN python -m playwright install --with-deps chromium \
     && rm -rf /root/.cache/ms-playwright
 
 # ============================================================
