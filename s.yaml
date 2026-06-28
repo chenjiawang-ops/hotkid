@@ -29,7 +29,7 @@ resources:
       region: ${vars.region}
       description: 飞书电商评论图片处理机器人服务
       role: >-
-        acs:ram::${env.ALIBABA_CLOUD_ACCOUNT_ID}:role/AliyunFCDefaultRole
+        acs:ram::1504954669587033:role/AliyunFCDefaultRole
       logConfig:
         enable: true
         logstore: feishu-bot-logs
@@ -37,7 +37,6 @@ resources:
 
       # 函数配置
       functionName: feishu-bot-container
-      description: FC Custom Container - 接收飞书Webhook + 爬取处理
       runtime: custom-container
       handler: not-used
       timeout: 600              # 10分钟（爬虫需要较长时间）
@@ -57,8 +56,10 @@ resources:
       customContainerConfig:
         image: >-
           ${vars.acrRegistry}/${vars.acrNamespace}/${vars.acrRepo}:latest
-        command: '["python", "fc_app_container.py"]'
-        args: '[]'
+        command:
+          - python
+          - fc_app_container.py
+        args: []
         accelerationType: Default
         instanceID: ""
 
@@ -77,21 +78,21 @@ resources:
 
       # 环境变量
       environmentVariables:
-        FEISHU_APP_ID: ${env.FEISHU_APP_ID}
-        FEISHU_APP_SECRET: ${env.FEISHU_APP_SECRET}
+        FEISHU_APP_ID: ${env(FEISHU_APP_ID)}
+        FEISHU_APP_SECRET: ${env(FEISHU_APP_SECRET)}
         SESSION_TIMEOUT: "600"
         FC_SERVER_PORT: "9000"
         TZ: Asia/Shanghai
         PYTHONUNBUFFERED: "1"
 
   # ============================================================
-  # 日志服务
+  # 日志服务 (可选，需安装 sls 组件: s component add sls)
   # ============================================================
-  feishu-bot-log:
-    component: sls
-    props:
-      region: ${vars.region}
-      project: feishu-bot-log
-      logstore: feishu-bot-logs
-      ttl: 30
-      shardCount: 2
+  # feishu-bot-log:
+  #   component: sls
+  #   props:
+  #     region: ${vars.region}
+  #     project: feishu-bot-log
+  #     logstore: feishu-bot-logs
+  #     ttl: 30
+  #     shardCount: 2
