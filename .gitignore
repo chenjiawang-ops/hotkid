@@ -52,3 +52,5 @@ fc_deploy/webhook/package/
 # 测试输出
 tmp/
 temp/
+.build/
+requirements.txt

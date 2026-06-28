@@ -15,7 +15,7 @@ vars:
   region: cn-hangzhou
   service: feishu-bot-service
   acrRegistry: >-
-    registry.cn-hangzhou.aliyuncs.com
+    crpi-orqw81u1jm5ur8o0.cn-hangzhou.personal.cr.aliyuncs.com
   acrNamespace: feishu-bot
   acrRepo: feishu-bot-container
 

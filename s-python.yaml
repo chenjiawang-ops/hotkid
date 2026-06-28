@@ -1,0 +1,48 @@
+edition: 3.0.0
+name: feishu-bot
+access: default
+
+vars:
+  region: cn-hangzhou
+  service: feishu-bot-service
+
+resources:
+  feishu-bot-service:
+    component: fc3
+    props:
+      region: ${vars.region}
+      serviceName: ${vars.service}
+      description: 飞书电商评论图片处理机器人服务
+      logConfig:
+        enable: false
+
+      functionName: feishu-bot-webhook
+      runtime: python3.9
+      handler: fc_app.handler
+      timeout: 600
+      memorySize: 1024
+      cpu: 1
+      diskSize: 512
+      instanceConcurrency: 5
+
+      code: /tmp/fc_code_v5.zip
+
+      triggers:
+        - triggerName: http-trigger
+          triggerType: http
+          description: 飞书 Webhook 入口
+          qualifier: LATEST
+          triggerConfig:
+            methods:
+              - GET
+              - POST
+            authType: anonymous
+            disableURLInternet: false
+
+      environmentVariables:
+        FEISHU_APP_ID: ${env(FEISHU_APP_ID)}
+        FEISHU_APP_SECRET: ${env(FEISHU_APP_SECRET)}
+        SESSION_TIMEOUT: '600'
+        TZ: Asia/Shanghai
+        PYTHONUNBUFFERED: '1'
+        STORAGE_TYPE: memory
